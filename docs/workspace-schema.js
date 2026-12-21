@@ -3,7 +3,7 @@
   const SCHEMA_VERSION = 1;
   const COMPLETED_PUSH_HISTORY_LIMIT = 50;
   const DURABLE_KEYS = [
-    'format', 'skipped', 'health', 'browserAccounts', 'linkedAccountKeys', 'browserSettings', 'cpaSettings',
+    'format', 'skipped', 'health', 'browserAccounts', 'linkedAccountKeys', 'browserSettings', 'cpaSettings', 'chatgpt2apiSettings',
     'pushRetry', 'pushResults', 'pushOperations', 'activePushOperationId', 'operationHistory',
     'loginLastAccounts', 'loginLastIds', 'loginSessionIds', 'loginPersonalIds', 'loginBusinessIds',
     'logoutResults', 'logoutLog', 'loginLastResponse', 'loginLastRtKind', 'loginRetry', 'accountActionRetries', 'loginProgress',
@@ -14,7 +14,7 @@
   const ARRAY_KEYS = new Set(['sub2Profiles', 'skipped', 'health', 'browserAccounts', 'linkedAccountKeys', 'pushResults', 'pushOperations', 'operationHistory',
     'loginLastAccounts', 'loginLastIds', 'loginSessionIds', 'loginPersonalIds', 'loginBusinessIds',
     'logoutResults', 'logoutLog', 'loginProgress', 'loginSub2SelectedGroupIds', 'loginSub2AvailableGroups', 'loginSub2AvailableProxies']);
-  const OBJECT_KEYS = new Set(['browserSettings', 'cpaSettings', 'monitorRetries', 'monitorStopped', 'accountActionRetries']);
+  const OBJECT_KEYS = new Set(['browserSettings', 'cpaSettings', 'chatgpt2apiSettings', 'monitorRetries', 'monitorStopped', 'accountActionRetries']);
   const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
   function invalid(message) {
     return Object.assign(new Error(message), { code: 'INVALID_WORKSPACE_SCHEMA' });

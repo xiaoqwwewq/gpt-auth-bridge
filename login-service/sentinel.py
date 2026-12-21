@@ -605,7 +605,7 @@ def extract_sentinel(
                         raise SentinelContextMismatch('Browser device changed')
                     page.set_default_timeout(remaining_ms())
                     raw = page.evaluate(login_token_js if strict_login else token_js,
-                        {"did": did, "flow": auth_flow, "timeoutMs": remaining_ms(20000)})
+                        {"did": did, "flow": auth_flow, "timeoutMs": remaining_ms(45000)})
                     if strict_login:
                         try:
                             token = json.loads(raw)

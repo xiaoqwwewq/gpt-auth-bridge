@@ -101,6 +101,21 @@ export function registerProtocolPipelineRoutes(app, { requireAdmin, ensureDataba
         return result;
       });
 
+      const logBuckets = new Map();
+      const collectLog = data => {
+        const accountId = String(data?.id || '').trim();
+        if (!accountId) return;
+        const entry = {
+          time: String(data?.time || '').slice(0, 64),
+          level: String(data?.level || 'info').slice(0, 16),
+          msg: String(data?.msg || '').slice(0, 2000),
+        };
+        const list = logBuckets.get(accountId) || [];
+        list.push(entry);
+        if (list.length > 300) list.splice(0, list.length - 300);
+        logBuckets.set(accountId, list);
+      };
+
       if (wantsEventStream(req)) {
         await runSseResponse(res, async sse => {
           sse.send('log', { msg: `开始账号级流水线，共 ${accounts.length} 个账号，固定并发=${concurrency}` });
@@ -121,7 +136,13 @@ export function registerProtocolPipelineRoutes(app, { requireAdmin, ensureDataba
         });
         return;
       }
-      const results = await execute();
+      const results = await execute({ log: collectLog });
+      for (const item of results) {
+        if (item && typeof item === 'object' && !Array.isArray(item)) {
+          const logs = logBuckets.get(String(item.id || '').trim());
+          if (logs?.length) item.logs = logs;
+        }
+      }
       res.json({ ok: true, concurrency, workspaceMode, ...(workspaceMode === 'workspace' ? { workspaceId } : {}), results, success: results.filter(item => item.ok).length, failed: results.filter(item => !item.ok).length });
     } catch (error) {
       sendOperationError(res, error);

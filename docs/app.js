@@ -48,6 +48,7 @@ import { OPERATION_SCHEMA_VERSION, validatePushResults, validateOperationEvent }
     sub2Profiles: [],
     activeSub2Profile: 0,
     cpaSettings: {},
+    chatgpt2apiSettings: {},
     pushRetry: null,
     pushResults: [],
     pushOperations: [],
@@ -164,7 +165,7 @@ import { OPERATION_SCHEMA_VERSION, validatePushResults, validateOperationEvent }
   }
   function settingsOnlyWorkspace() {
     const retained = createWorkspaceState();
-    for (const key of ['format', 'cpaSettings', 'loginProxyMode', 'loginProxyLocalPort', 'loginProxyPool', 'monitorEnabled',
+    for (const key of ['format', 'cpaSettings', 'chatgpt2apiSettings', 'loginProxyMode', 'loginProxyLocalPort', 'loginProxyPool', 'monitorEnabled',
       'sub2Profiles', 'activeSub2Profile', 'loginSub2Loaded', 'loginSub2KeyConfigured', 'loginSub2SelectedGroupIds', 'loginSub2AvailableGroups', 'loginSub2AvailableProxies', 'loginSub2ProxyId']) {
       retained[key] = structuredClone(state[key]);
     }
@@ -295,6 +296,11 @@ import { OPERATION_SCHEMA_VERSION, validatePushResults, validateOperationEvent }
     cpaBaseUrl: document.querySelector('#cpa-base-url'),
     cpaManagementKey: document.querySelector('#cpa-management-key'),
     cpaConfigStatus: document.querySelector('#cpa-config-status'),
+    chatgpt2apiPushDialog: document.querySelector('#chatgpt2api-push-dialog'),
+    chatgpt2apiBaseUrl: document.querySelector('#chatgpt2api-base-url'),
+    chatgpt2apiAdminKey: document.querySelector('#chatgpt2api-admin-key'),
+    chatgpt2apiSyncVerify: document.querySelector('#chatgpt2api-sync-verify'),
+    chatgpt2apiConfigStatus: document.querySelector('#chatgpt2api-config-status'),
     loginStatus: document.querySelector("#login-status"),
     loginSub2BaseUrl: document.querySelector("#login-sub2-base-url"),
     loginSub2AdminKey: document.querySelector("#login-sub2-admin-key"),
@@ -2709,6 +2715,62 @@ import { OPERATION_SCHEMA_VERSION, validatePushResults, validateOperationEvent }
     return elements.pushTarget.querySelector('input:checked')?.value || 'none';
   }
 
+  function pushTargetLabel(target) {
+    if (target === 'cpa') return 'CPA';
+    if (target === 'chatgpt2api') return 'ChatGPT2API';
+    return 'Sub2API';
+  }
+
+  function chatGPT2ApiSessionIat(token) {
+    const payload = parseJwtPayload(token);
+    const iat = Number(payload?.iat || 0);
+    return Number.isFinite(iat) ? iat : 0;
+  }
+
+  function buildChatGPT2ApiPushAccounts(accounts) {
+    const byEmail = new Map();
+    for (const account of accounts || []) {
+      const token = String(account?.session_access_token || '').trim();
+      if (!token) continue;
+      const claims = parseJwtPayload(token) || {};
+      const auth = getOpenAIAuthSection(claims);
+      const profile = claims['https://api.openai.com/profile'];
+      const email = String(account.email || (profile && typeof profile === 'object' ? profile.email : '') || claims.email || '').trim();
+      if (!email) continue;
+      const accountId = String(auth.chatgpt_account_id || account.account_id || account.chatgpt_account_id || '').trim();
+      const item = {
+        name: account.email || email,
+        email,
+        password: account.openai_password || account.password || '',
+        twofa: account.two_factor_secret || account.twoFactorSecret || '',
+        session_access_token: token,
+        ...(accountId ? { account_id: accountId } : {}),
+      };
+      const key = email.toLowerCase();
+      const previous = byEmail.get(key);
+      if (!previous || chatGPT2ApiSessionIat(token) >= chatGPT2ApiSessionIat(previous.session_access_token)) {
+        byEmail.set(key, item);
+      }
+    }
+    return [...byEmail.values()];
+  }
+
+  function chatGPT2ApiSelectedAccounts() {
+    const emails = new Set();
+    for (const [index, item] of state.converted.entries()) {
+      if (healthComplete() && elements.downloadScope.value !== 'all') {
+        const include200 = elements.downloadScope.value !== 'non200';
+        const status = state.health[index]?.status;
+        if (!(include200 ? status === 200 : status !== 200)) continue;
+      }
+      const email = String(item.email || '').trim().toLowerCase();
+      if (email) emails.add(email);
+    }
+    return buildChatGPT2ApiPushAccounts(
+      state.browserAccounts.filter(account => emails.has(String(account.email || '').trim().toLowerCase())),
+    );
+  }
+
   function pushFeedbackTarget() {
     return state.format === 'model-evaluation' ? 'sub2api' : selectedPushTarget();
   }
@@ -2732,10 +2794,14 @@ import { OPERATION_SCHEMA_VERSION, validatePushResults, validateOperationEvent }
   }
 
   function pushSettings(target) {
-    const settings = target === 'sub2api' ? state.browserSettings.sub2apiSettings : state.cpaSettings;
-    if (!['sub2api', 'cpa'].includes(target)) throw new Error('请先选择 Sub2API 或 CPA');
-    if (!settings?.baseUrl?.trim() || !(target === 'sub2api' ? settings.adminApiKey?.trim() && settings.groupIds?.length : settings.managementKey?.trim())) {
-      throw new Error(`请先打开 ${target === 'sub2api' ? 'Sub2API' : 'CPA'} 配置并保存地址和管理密钥${target === 'sub2api' ? '、推送分组' : ''}`);
+    const settings = target === 'sub2api' ? state.browserSettings.sub2apiSettings
+      : target === 'chatgpt2api' ? state.chatgpt2apiSettings : state.cpaSettings;
+    if (!['sub2api', 'cpa', 'chatgpt2api'].includes(target)) throw new Error('请先选择 Sub2API、CPA 或 ChatGPT2API');
+    const keyMissing = target === 'sub2api'
+      ? !settings?.adminApiKey?.trim() || !settings?.groupIds?.length
+      : target === 'cpa' ? !settings?.managementKey?.trim() : !settings?.adminKey?.trim();
+    if (!settings?.baseUrl?.trim() || keyMissing) {
+      throw new Error(`请先打开 ${pushTargetLabel(target)} 配置并保存地址和管理密钥${target === 'sub2api' ? '、推送分组' : ''}`);
     }
     return { ...structuredClone(settings), baseUrl: normalizePushAddress(settings.baseUrl, target) };
   }
@@ -2751,13 +2817,17 @@ import { OPERATION_SCHEMA_VERSION, validatePushResults, validateOperationEvent }
     elements.pushControls.classList.toggle('hidden', state.format === 'sub2api-tools');
     elements.pushConverted.classList.toggle('hidden', login || target === 'none' || state.format === 'sub2api-tools');
     const selection = convertedPushSelection();
-    elements.converterFreeFilter.classList.toggle('hidden', login || state.format === 'sub2api-tools');
+    const chatgpt2apiSelection = target === 'chatgpt2api' ? chatGPT2ApiSelectedAccounts() : [];
+    const pushableCount = target === 'chatgpt2api' ? chatgpt2apiSelection.length : selection.accounts.length;
+    elements.converterFreeFilter.classList.toggle('hidden', login || target === 'chatgpt2api' || state.format === 'sub2api-tools');
     elements.loginNonPersonalFilter.classList.toggle('hidden', !login);
     elements.loginRequireNonPersonal.disabled = monitorBusy || protocolLogoutBusy || elements.startProtocolLogin.disabled;
     elements.converterSkipFree.disabled = pushBusy || monitorBusy || converterFilterSaving;
     elements.converterFreeCount.textContent = converterFilterSaving ? '保存中…' : selection.skippedFree ? `（${selection.skippedFree}）` : '';
-    elements.pushConverted.disabled = pushBusy || monitorBusy || converterFilterSaving || target === 'none' || !selection.accounts.length;
-    elements.pushConverted.title = selection.skippedFree ? `已跳过 ${selection.skippedFree} 个 free 账号，可推送 ${selection.accounts.length} 个账号` : '';
+    elements.pushConverted.disabled = pushBusy || monitorBusy || converterFilterSaving || target === 'none' || !pushableCount;
+    elements.pushConverted.title = target === 'chatgpt2api'
+      ? '只推送已转换范围中的 Web Session 账号（按邮箱保留最新 Web Session）'
+      : selection.skippedFree ? `已跳过 ${selection.skippedFree} 个 free 账号，可推送 ${selection.accounts.length} 个账号` : '';
     elements.retryPush.classList.toggle('hidden', !state.pushRetry?.accounts?.length);
     elements.retryPush.disabled = pushBusy || monitorBusy || !state.pushRetry?.accounts?.length || state.pushRetry.target !== target;
     const operation = activePushOperation();
@@ -2767,8 +2837,12 @@ import { OPERATION_SCHEMA_VERSION, validatePushResults, validateOperationEvent }
     if (elements.pushOperationHistory) elements.pushOperationHistory.disabled = pushBusy || monitorBusy;
     for (const radio of elements.pushTarget.querySelectorAll('input')) radio.disabled = pushBusy || monitorBusy;
     elements.pushHint.textContent = login
-      ? '选择目标并保存配置后，获取全部工作区 RT 时自动推送非 free 账号；手动下载包含所有类型。配置加密保存在当前浏览器。'
-      : `配置加密保存在当前浏览器。推送范围沿用下载范围，格式由推送目标决定。${elements.converterSkipFree.checked ? `测活、展示、转换和推送均跳过 free，当前跳过 ${selection.skippedFree} 个账号。` : '已允许测活、展示、转换和推送 free 账号。'}`;
+      ? target === 'chatgpt2api'
+        ? 'ChatGPT2API 只推送 Web Session（session_access_token）；session 模式批量登录成功后自动推送成功账号，同一邮箱保留最新 Web Session，包含 free 账号。配置加密保存在当前浏览器。'
+        : '选择目标并保存配置后，获取全部工作区 RT 时自动推送非 free 账号；手动下载包含所有类型。配置加密保存在当前浏览器。'
+      : target === 'chatgpt2api'
+        ? 'ChatGPT2API 只推送已转换范围内的 Web Session 账号（按邮箱保留最新 Web Session，包含 free 账号），不受“跳过 free”影响；配置加密保存在当前浏览器。'
+        : `配置加密保存在当前浏览器。推送范围沿用下载范围，格式由推送目标决定。${elements.converterSkipFree.checked ? `测活、展示、转换和推送均跳过 free，当前跳过 ${selection.skippedFree} 个账号。` : '已允许测活、展示、转换和推送 free 账号。'}`;
     modelEvaluation.refresh();
   }
 
@@ -2780,7 +2854,7 @@ import { OPERATION_SCHEMA_VERSION, validatePushResults, validateOperationEvent }
     elements.pushResults.innerHTML = state.pushResults.map(row => `<li>${escapeHtml(row.name)} · ${labels[row.status] || '待核对'}${row.error ? `：${escapeHtml(row.error)}` : ''}</li>`).join('');
     if (elements.pushOperationHistory) {
       elements.pushOperationHistory.innerHTML = `${state.activePushOperationId ? '' : '<option value="">选择已有记录</option>'}`
-        + [...state.pushOperations].reverse().map(operation => `<option value="${escapeHtml(operation.operationId)}">${escapeHtml(new Date(operation.startedAt).toLocaleString())} · ${operation.target === 'cpa' ? 'CPA' : 'Sub2API'} · ${operation.items.length} 项</option>`).join('');
+        + [...state.pushOperations].reverse().map(operation => `<option value="${escapeHtml(operation.operationId)}">${escapeHtml(new Date(operation.startedAt).toLocaleString())} · ${pushTargetLabel(operation.target)} · ${operation.items.length} 项</option>`).join('');
       elements.pushOperationHistory.value = state.activePushOperationId;
     }
     updatePushControls();
@@ -2808,7 +2882,7 @@ import { OPERATION_SCHEMA_VERSION, validatePushResults, validateOperationEvent }
 
   function showPushSuccessToast(target, count) {
     hidePushToast();
-    elements.pushToast.textContent = `${target === 'cpa' ? 'CPA' : 'Sub2API'} 推送成功，共 ${count} 个账号。`;
+    elements.pushToast.textContent = `${pushTargetLabel(target)} 推送成功，共 ${count} 个账号。`;
     elements.pushToast.hidden = false;
     pushToastTimer = setTimeout(hidePushToast, 4000);
   }
@@ -2974,7 +3048,7 @@ import { OPERATION_SCHEMA_VERSION, validatePushResults, validateOperationEvent }
       renderPushResults();
       await persistBrowserWorkspace(true, true);
       requireCurrentWorkspace(isCurrent);
-      setStatus(elements.pushStatus, `正在推送 ${accounts.length} 个账号到 ${target === 'cpa' ? 'CPA' : 'Sub2API'}…`);
+      setStatus(elements.pushStatus, `正在推送 ${accounts.length} 个账号到 ${pushTargetLabel(target)}…`);
       submitted = true;
       const result = await remotePushRequest(target, { settings, accounts, upsert,
         operationId: operation.operationId, schemaVersion: OPERATION_SCHEMA_VERSION, itemIds: items.map(item => item.itemId),
@@ -3007,7 +3081,15 @@ import { OPERATION_SCHEMA_VERSION, validatePushResults, validateOperationEvent }
   }
 
   async function autoPushLoginResults({ ids: selectedIds, upsert = false, signal } = {}) {
+    const selectedTarget = selectedPushTarget();
     return runPush(async target => {
+      if (target === 'chatgpt2api') {
+        const ids = new Set((selectedIds || []).map(String));
+        if (!ids.size) return [];
+        return buildChatGPT2ApiPushAccounts(
+          state.browserAccounts.filter(account => ids.has(String(account.id))),
+        );
+      }
       const ids = selectedIds || [...new Set([...state.loginPersonalIds, ...state.loginBusinessIds])];
       if (!ids.length) return [];
       const payload = await loginIcloudRequest('/api/v2/accounts/export-sub2api', { ids, rtKind: 'all', validateSession: false }, signal);
@@ -3017,7 +3099,13 @@ import { OPERATION_SCHEMA_VERSION, validatePushResults, validateOperationEvent }
         return plan && plan !== 'free';
       });
       return target === 'sub2api' ? accounts : accounts.map(account => convertSession(account).cpa);
-    }, { emptyMessage: '没有可推送的非 free 账号，已跳过自动推送。', upsert, signal });
+    }, {
+      emptyMessage: selectedTarget === 'chatgpt2api'
+        ? '没有可推送的 Web Session 账号，已跳过自动推送。'
+        : '没有可推送的非 free 账号，已跳过自动推送。',
+      upsert,
+      signal,
+    });
   }
 
   const monitorStopLabels = { account_unavailable: '账号已删除、停用或不存在', password_invalid: '密码错误', totp_invalid: '2FA 凭据错误', self_leave_pending: '自踢结果待确认', sessions_logged_out: '已主动退出全部会话，手动登录后恢复' };
@@ -3058,7 +3146,7 @@ import { OPERATION_SCHEMA_VERSION, validatePushResults, validateOperationEvent }
     if (!browserStorageReady || browserStorageCleared || monitorPaused) return { reason: '等待浏览器存储就绪' };
     if (!navigator.locks) return { reason: '此浏览器不支持多标签页任务协调，请使用新版浏览器及 HTTPS' };
     const target = selectedPushTarget();
-    try { pushSettings(target); } catch { return { reason: '请选择并保存 Sub2API 或 CPA 推送配置' }; }
+    try { pushSettings(target); } catch { return { reason: '请选择并保存 Sub2API、CPA 或 ChatGPT2API 推送配置' }; }
     const accounts = state.browserAccounts.filter(account => account.id && !account.totp_reset_pending && !state.monitorStopped[account.id] && account.email?.includes('@')
       && (account.openai_password || account.password) && (account.two_factor_secret || account.twoFactorSecret)
       && (account.session_access_token || account.openai_access_token || state.monitorRetries[account.id]));
@@ -4017,7 +4105,12 @@ import { OPERATION_SCHEMA_VERSION, validatePushResults, validateOperationEvent }
       setLoginRetry(results, inputLines, workspaceMode, workspaceId);
       elements.exportLoginSessions.disabled = state.loginSessionIds.length === 0;
       updateLoginExportActions();
-      if (selectedPushTarget() !== 'none' && workspaceMode !== "session") {
+      const loginPushTarget = selectedPushTarget();
+      if (loginPushTarget === 'chatgpt2api' && workspaceMode === "session") {
+        const sessionIds = results.filter((item) => item.sessionOk).map((item) => String(item.id));
+        await autoPushLoginResults({ ids: sessionIds });
+        if (!isCurrent()) return;
+      } else if (loginPushTarget !== 'none' && loginPushTarget !== 'chatgpt2api' && workspaceMode !== "session") {
         const exportIds = pipelineRtIds(results);
         await autoPushLoginResults({ ids: exportIds });
         if (!isCurrent()) return;
@@ -4569,8 +4662,10 @@ import { OPERATION_SCHEMA_VERSION, validatePushResults, validateOperationEvent }
       if (isCurrent()) { converterFilterSaving = false; startHealthCheck({ force: false }); }
     }
   });
-  elements.pushConverted?.addEventListener('click', () => runPush(async target => convertedPushSelection().accounts.map(item => target === 'cpa' ? item.cpa : applySub2apiOutputConfig(item.sub2apiAccount)),
-    { emptyMessage: '当前范围没有可推送的账号；已按设置跳过 free 账号。' }));
+  elements.pushConverted?.addEventListener('click', () => runPush(async target => {
+    if (target === 'chatgpt2api') return chatGPT2ApiSelectedAccounts();
+    return convertedPushSelection().accounts.map(item => target === 'cpa' ? item.cpa : applySub2apiOutputConfig(item.sub2apiAccount));
+  }, { emptyMessage: '当前范围没有可推送的账号（ChatGPT2API 需要 Web Session；其他目标会按设置跳过 free）。' }));
   elements.retryPush?.addEventListener('click', () => runPush(async () => state.pushRetry?.accounts || [], { retry: true, upsert: state.pushRetry?.upsert === true, target: pushFeedbackTarget() }));
   elements.reconcilePush?.addEventListener('click', reconcilePushOperation);
   elements.pushOperationHistory?.addEventListener('change', () => {
@@ -4620,6 +4715,47 @@ import { OPERATION_SCHEMA_VERSION, validatePushResults, validateOperationEvent }
     elements.cpaManagementKey.type = reveal ? 'text' : 'password';
     event.currentTarget.textContent = reveal ? '隐藏' : '显示';
   });
+  const chatgpt2apiFormSettings = () => ({
+    baseUrl: normalizePushAddress(elements.chatgpt2apiBaseUrl.value, 'chatgpt2api'),
+    adminKey: elements.chatgpt2apiAdminKey.value.trim(),
+    syncVerify: elements.chatgpt2apiSyncVerify.checked === true,
+  });
+  document.querySelector('#open-chatgpt2api-push-config')?.addEventListener('click', () => {
+    const settings = state.chatgpt2apiSettings || {};
+    elements.chatgpt2apiBaseUrl.value = settings.baseUrl || 'http://127.0.0.1:3000';
+    elements.chatgpt2apiAdminKey.value = settings.adminKey || '';
+    elements.chatgpt2apiSyncVerify.checked = settings.syncVerify === true;
+    setStatus(elements.chatgpt2apiConfigStatus, settings.baseUrl ? '已加载 ChatGPT2API 配置。' : '尚未配置 ChatGPT2API。');
+    elements.chatgpt2apiPushDialog.showModal();
+  });
+  document.querySelector('#save-chatgpt2api-config')?.addEventListener('click', async () => {
+    const isCurrent = workspaceTaskIsCurrent();
+    try {
+      const settings = chatgpt2apiFormSettings();
+      if (!settings.adminKey) throw new Error('请填写 ChatGPT2API 管理密钥');
+      state.chatgpt2apiSettings = settings;
+      await persistBrowserWorkspace(true, true);
+      requireCurrentWorkspace(isCurrent);
+      elements.chatgpt2apiBaseUrl.value = settings.baseUrl;
+      setStatus(elements.chatgpt2apiConfigStatus, 'ChatGPT2API 配置已加密保存在此浏览器。', 'ok');
+    } catch (error) { if (isCurrent()) setStatus(elements.chatgpt2apiConfigStatus, error.message, 'error'); }
+  });
+  document.querySelector('#check-chatgpt2api-config')?.addEventListener('click', async () => {
+    const isCurrent = workspaceTaskIsCurrent();
+    const button = document.querySelector('#check-chatgpt2api-config');
+    button.disabled = true;
+    try {
+      await remotePushRequest('chatgpt2api/check', { settings: chatgpt2apiFormSettings() });
+      requireCurrentWorkspace(isCurrent);
+      setStatus(elements.chatgpt2apiConfigStatus, 'ChatGPT2API 连接成功，管理密钥有效。', 'ok');
+    } catch (error) { if (isCurrent()) setStatus(elements.chatgpt2apiConfigStatus, error.message, 'error'); }
+    finally { if (isCurrent()) button.disabled = false; }
+  });
+  document.querySelector('#toggle-chatgpt2api-key')?.addEventListener('click', event => {
+    const reveal = elements.chatgpt2apiAdminKey.type === 'password';
+    elements.chatgpt2apiAdminKey.type = reveal ? 'text' : 'password';
+    event.currentTarget.textContent = reveal ? '隐藏' : '显示';
+  });
   for (const input of [elements.loginSub2BaseUrl, elements.loginSub2AdminKey]) input.addEventListener('input', () => {
     sub2ConnectionRevision++;
     elements.loadLoginSub2Groups.disabled = false;
@@ -4644,6 +4780,7 @@ import { OPERATION_SCHEMA_VERSION, validatePushResults, validateOperationEvent }
   for (const [dialog, key, toggle] of [
     [elements.sub2PushDialog, elements.loginSub2AdminKey, elements.toggleLoginSub2Key],
     [elements.cpaPushDialog, elements.cpaManagementKey, document.querySelector('#toggle-cpa-key')],
+    [elements.chatgpt2apiPushDialog, elements.chatgpt2apiAdminKey, document.querySelector('#toggle-chatgpt2api-key')],
   ]) dialog.addEventListener('close', () => { key.type = 'password'; toggle.textContent = '显示'; });
 
   elements.loginWorkspaceMode?.addEventListener("change", updateLoginExportActions);

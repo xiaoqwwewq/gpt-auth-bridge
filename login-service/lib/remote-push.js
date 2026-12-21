@@ -112,6 +112,168 @@ export class CpaClient {
   }
 }
 
+function decodeJwtClaims(token) {
+  try {
+    const part = String(token || '').split('.')[1];
+    if (!part) return {};
+    const padded = part.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(part.length / 4) * 4, '=');
+    const payload = JSON.parse(Buffer.from(padded, 'base64').toString('utf8'));
+    return payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : {};
+  } catch {
+    return {};
+  }
+}
+
+export function toChatGPT2ApiImportLine(account) {
+  const claims = decodeJwtClaims(account?.session_access_token);
+  const auth = claims['https://api.openai.com/auth'] && typeof claims['https://api.openai.com/auth'] === 'object'
+    ? claims['https://api.openai.com/auth'] : {};
+  const profile = claims['https://api.openai.com/profile'] && typeof claims['https://api.openai.com/profile'] === 'object'
+    ? claims['https://api.openai.com/profile'] : {};
+  const email = String(account?.email || profile.email || claims.email || '').trim();
+  const accessToken = String(account?.session_access_token || '').trim();
+  if (!email || !email.includes('@')) throw new Error('账号缺少有效邮箱');
+  if (!accessToken) throw new Error('缺少 Web Session（session_access_token），只推送 Web Session 账号');
+  const password = String(account?.openai_password || account?.password || '');
+  const twofa = String(account?.two_factor_secret || account?.twoFactorSecret || '').trim();
+  const userId = String(auth.chatgpt_user_id || auth.user_id || account?.user_id || '').trim();
+  const accountId = String(auth.chatgpt_account_id || account?.account_id || account?.chatgpt_account_id || '').trim();
+  const plan = String(auth.chatgpt_plan_type || account?.plan_type || account?.planType || '').trim();
+  const line = JSON.stringify({
+    email,
+    password,
+    twofa,
+    ...(accountId ? { account_id: accountId } : {}),
+    account: {
+      access_token: accessToken,
+      email,
+      source_type: 'web',
+      ...(userId ? { user_id: userId } : {}),
+      ...(accountId ? { account_id: accountId } : {}),
+      ...(plan ? { type: plan } : {}),
+    },
+  });
+  return { email, accessToken, line };
+}
+
+function chatGPT2ApiSyncError(result, targetId) {
+  const errors = Array.isArray(result?.errors) ? result.errors : [];
+  const match = errors.find(error => !error?.id || !targetId || String(error.id) === String(targetId));
+  return match ? String(match.message || match.error || '账号同步失败') : '';
+}
+
+export class ChatGPT2ApiClient {
+  constructor(settings = {}, { fetchImpl = fetch, signal, timeoutMs = 60_000 } = {}) {
+    try {
+      this.baseUrl = normalizePushUrl(settings.baseUrl, 'chatgpt2api');
+    } catch (error) {
+      throw Object.assign(new Error(error.message || 'ChatGPT2API 地址无效'), { validation: true });
+    }
+    this.adminKey = String(settings.adminKey || '').trim();
+    if (!this.adminKey) throw Object.assign(new Error('请填写 ChatGPT2API 管理密钥'), { validation: true });
+    this.syncVerify = settings.syncVerify === true || settings.sync_verify === true;
+    this.fetchImpl = fetchImpl;
+    this.signal = signal;
+    this.timeoutMs = timeoutMs;
+  }
+
+  async request(method, path, body, { timeoutMs = this.timeoutMs } = {}) {
+    const response = await this.fetchImpl(`${this.baseUrl}${path}`, {
+      method,
+      redirect: 'error',
+      headers: {
+        Authorization: `Bearer ${this.adminKey}`,
+        Accept: 'application/json',
+        ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: AbortSignal.any([this.signal, requestSignal(), AbortSignal.timeout(timeoutMs)].filter(Boolean)),
+    });
+    if (!response.ok) {
+      let detail = '';
+      try {
+        const text = await response.text();
+        if (text.trim()) {
+          try {
+            const data = JSON.parse(text);
+            const error = data?.detail?.error || data?.detail?.message || data?.error || data?.message;
+            detail = typeof error === 'string' ? error : '';
+          } catch {
+            detail = text.slice(0, 240);
+          }
+        }
+      } catch {}
+      throw Object.assign(new Error(`ChatGPT2API HTTP ${response.status}${detail ? `: ${detail}` : ''}`), { status: response.status });
+    }
+    const text = await response.text();
+    if (!text.trim()) return {};
+    try {
+      return JSON.parse(text);
+    } catch {
+      throw new Error('ChatGPT2API 返回了无法解析的响应');
+    }
+  }
+
+  async check() {
+    await this.request('GET', '/api/credentials/refresh-settings', undefined, { timeoutMs: 30_000 });
+    return { ok: true };
+  }
+
+  async importAccount(account) {
+    const mapped = toChatGPT2ApiImportLine(account);
+    const data = await this.request('POST', '/api/credentials/import', {
+      content: mapped.line + '\n',
+      filename: 'gpt-auth-bridge-push',
+      duplicate_action: 'update',
+      account_action: 'update',
+    }, { timeoutMs: 60_000 });
+    const errors = Array.isArray(data.errors) ? data.errors : [];
+    const warnings = Array.isArray(data.warnings) ? data.warnings : [];
+    const credentials = data.credentials && typeof data.credentials === 'object' ? data.credentials : {};
+    const accounts = data.accounts && typeof data.accounts === 'object' ? data.accounts : {};
+    if (errors.length || Number(credentials.invalid || 0) > 0 || Number(accounts.failed || 0) > 0) {
+      const message = String(errors[0]?.message || warnings[0] || 'ChatGPT2API 未接受该账号');
+      throw new Error(`导入失败：${message}`);
+    }
+    const action = Number(accounts.added || 0) > 0 ? 'created'
+      : Number(accounts.updated || 0) > 0 ? 'updated' : 'skipped';
+    let verified = false;
+    if (this.syncVerify) {
+      await this.verifySync(mapped.accessToken);
+      verified = true;
+    }
+    return { ok: true, action, verified };
+  }
+
+  async verifySync(accessToken) {
+    const started = await this.request('POST', '/api/accounts/sync', {
+      access_tokens: [accessToken],
+    }, { timeoutMs: 30_000 });
+    const progressId = String(started.progress_id || '').trim();
+    const targetIds = Array.isArray(started.target_ids) ? started.target_ids.map(String) : [];
+    const targetId = targetIds[0] || '';
+    if (Array.isArray(started.errors) && started.errors.length) {
+      throw new Error(`同步验证失败：${started.errors[0]?.message || '账号未找到'}`);
+    }
+    if (!progressId) throw new Error('同步验证失败：ChatGPT2API 未返回同步任务 ID');
+    const deadline = Date.now() + 120_000;
+    while (Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, 500));
+      this.signal?.throwIfAborted();
+      const progress = await this.request('GET', `/api/accounts/operations/${encodeURIComponent(progressId)}`, undefined, { timeoutMs: 30_000 });
+      if (!progress.done) continue;
+      if (progress.error) throw new Error(`同步验证失败：${progress.error}`);
+      const result = progress.result || {};
+      const errorMessage = chatGPT2ApiSyncError(result, targetId);
+      if (errorMessage) throw new Error(`同步验证失败：${errorMessage}`);
+      if (Number(result.synced || 0) > 0) return { ok: true, progressId, targetId, synced: Number(result.synced) };
+      throw new Error('同步验证失败：账号未通过同步验证');
+    }
+    throw new Error('同步验证超时');
+  }
+}
+
+
 // These routes bypass the request-scoped SQLite repositories entirely.
 export function registerRemotePushRoutes(app, { fetchImpl = fetch } = {}) {
   const route = (path, handler) => app.post(`/api/push/${path}`, async (req, res) => {
@@ -239,5 +401,65 @@ export function registerRemotePushRoutes(app, { fetchImpl = fetch } = {}) {
         : pushFailure(error, { started: false });
       return pushSummary(accounts.map((account, index) => ({ index, name: account.name || cpaFileName(account), ...result })), operationId, itemIds);
     }
+  });
+
+  route('chatgpt2api/check', async ({ settings = {} }, signal) =>
+    new ChatGPT2ApiClient(settings, { fetchImpl, signal }).check());
+
+  route('chatgpt2api', async ({ settings = {}, accounts, operationId, itemIds }, signal) => {
+    const invalid = message => { throw Object.assign(new Error(message), { validation: true }); };
+    if (!Array.isArray(accounts) || !accounts.length || accounts.length > 2000) invalid('请提供 1–2000 个账号');
+    const emails = new Set();
+    for (const [index, account] of accounts.entries()) {
+      if (!account || typeof account !== 'object' || Array.isArray(account)) invalid('账号格式无效');
+      const email = String(account.email || '').trim().toLowerCase();
+      if (!email) invalid(`第 ${index + 1} 个账号缺少邮箱`);
+      if (!String(account.session_access_token || '').trim()) {
+        invalid(`第 ${index + 1} 个账号缺少 Web Session（session_access_token），只支持推送 Web Session 账号`);
+      }
+      if (emails.has(email)) invalid(`同一邮箱只允许推送一个 Web Session 账号：${email}`);
+      emails.add(email);
+    }
+    itemIds = normalizeItemIds(itemIds, accounts.length);
+    const client = new ChatGPT2ApiClient(settings, { fetchImpl, signal });
+    return pushCoordinator.run('chatgpt2api', client.baseUrl, accounts, async () => {
+      const results = new Array(accounts.length);
+      let cursor = 0;
+      const concurrency = configuredTaskConcurrency();
+      await Promise.all(Array.from({ length: Math.min(concurrency, accounts.length) }, async () => {
+        while (cursor < accounts.length) {
+          signal.throwIfAborted();
+          const index = cursor++;
+          const account = accounts[index];
+          let started = false;
+          try {
+            await runAccountTask(() => {
+              started = true;
+              return client.importAccount(account);
+            }, { signal });
+            results[index] = {
+              index,
+              name: account.name || account.email,
+              status: 'success',
+              retryable: false,
+              code: 'REMOTE_CONFIRMED',
+            };
+          } catch (error) {
+            signal.throwIfAborted();
+            results[index] = {
+              index,
+              name: account.name || account.email,
+              status: 'failed',
+              retryable: true,
+              code: started ? 'REMOTE_REJECTED' : 'PUSH_NOT_STARTED',
+              error: started
+                ? String(error?.message || error || 'ChatGPT2API 推送失败').slice(0, 500)
+                : '请求尚未发送到 ChatGPT2API，可以重试',
+            };
+          }
+        }
+      }));
+      return pushSummary(results, operationId, itemIds);
+    }, { signal });
   });
 }

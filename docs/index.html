@@ -319,11 +319,13 @@
                   <label><input type="radio" name="push-target" value="none" checked />不推送</label>
                   <label><input type="radio" name="push-target" value="sub2api" />Sub2API</label>
                   <label><input type="radio" name="push-target" value="cpa" />CPA</label>
+                  <label><input type="radio" name="push-target" value="chatgpt2api" />ChatGPT2API</label>
                 </fieldset>
               </div>
               <div class="push-config-actions">
                 <button class="button button-secondary" id="open-sub2-push-config" type="button">Sub2API 配置</button>
                 <button class="button button-secondary" id="open-cpa-push-config" type="button">CPA 配置</button>
+                <button class="button button-secondary" id="open-chatgpt2api-push-config" type="button">ChatGPT2API 配置</button>
               </div>
               <span class="sr-only" id="push-hint">配置加密保存在当前浏览器。</span>
             </div>
@@ -651,6 +653,20 @@
         <div class="status-line" id="cpa-config-status" role="status" aria-live="polite">尚未配置 CPA。</div>
       </div>
       <div class="push-config-footer"><button class="button button-secondary" id="check-cpa-config" type="button">测试连接</button><button class="button button-primary" id="save-cpa-config" type="button">保存配置</button></div>
+    </dialog>
+
+    <dialog class="push-config" id="chatgpt2api-push-dialog" aria-labelledby="chatgpt2api-push-title">
+      <div class="push-dialog-heading"><div><h3 id="chatgpt2api-push-title">ChatGPT2API 推送配置</h3><p>仅加密保存在当前浏览器</p></div><button type="button" class="button button-secondary" data-close-dialog="chatgpt2api-push-dialog" aria-label="关闭 ChatGPT2API 配置">关闭</button></div>
+      <div class="push-config-body">
+        <div class="push-connection-fields">
+          <label>服务地址<input id="chatgpt2api-base-url" type="url" autocomplete="off" placeholder="http://127.0.0.1:3000" /></label>
+          <label>管理密钥<span class="login-sub2-secret"><input id="chatgpt2api-admin-key" type="password" autocomplete="off" data-private placeholder="填写 ChatGPT2API 管理密钥" /><button class="button button-secondary" id="toggle-chatgpt2api-key" type="button">显示</button></span></label>
+          <label class="push-checkbox-label"><input id="chatgpt2api-sync-verify" type="checkbox" /> 导入成功后同步验证（调用 ChatGPT2API 账号同步）</label>
+        </div>
+        <div class="push-config-note"><strong>推送范围</strong><p>只推送浏览器中已保存的 Web Session 账号（session_access_token）；同一邮箱优先保留最新的 Web Session，free 账号也会推送。同步验证需要等待 ChatGPT2API 完成账号同步。</p></div>
+        <div class="status-line" id="chatgpt2api-config-status" role="status" aria-live="polite">尚未配置 ChatGPT2API。</div>
+      </div>
+      <div class="push-config-footer"><button class="button button-secondary" id="check-chatgpt2api-config" type="button">测试连接</button><button class="button button-primary" id="save-chatgpt2api-config" type="button">保存配置</button></div>
     </dialog>
 
     <div class="push-toast" id="push-toast" role="status" aria-live="polite" aria-atomic="true" hidden></div>

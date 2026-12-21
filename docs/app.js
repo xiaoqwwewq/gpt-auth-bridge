@@ -5045,7 +5045,7 @@ import { OPERATION_SCHEMA_VERSION, validatePushResults, validateOperationEvent }
     document.addEventListener('change', persistBrowserWorkspace);
     const clearWorkspace = async (loginOnly) => {
       if (clearingBrowserData) return;
-      if (!loginOnly && !window.confirm('确认清空所有数据？\n\n将删除此浏览器中的账号、密码、TOTP、Session、RT 和结果，以及自定义代理、Sub2API 和 CPA 配置。定时测活也会停止。\n\n此操作无法撤销。如需保留配置，请取消并使用“清空登录数据”。')) return;
+      if (!loginOnly && !window.confirm('确认清空所有数据？\n\n将删除此浏览器中的账号、密码、TOTP、Session、RT 和结果，以及自定义代理、Sub2API、CPA 和 ChatGPT2API 配置。定时测活也会停止。\n\n此操作无法撤销。如需保留配置，请取消并使用“清空登录数据”。')) return;
       clearingBrowserData = true;
       const retained = loginOnly ? settingsOnlyWorkspace() : null;
       blockWorkspaceTasks(true);

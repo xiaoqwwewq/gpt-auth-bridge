@@ -20,12 +20,16 @@ npm start
 
 ### 一键安装（Windows）
 
-已安装 Node.js 22.19.0+ 与 Python 3.10+（本机验证 3.13）后，在项目根目录双击 `install.bat`。脚本会：
+在项目根目录双击 `install.bat`。脚本会：
 
-- 执行 `npm ci` 安装 Node 依赖；
-- 重建 `.venv` 并安装 `requirements.txt` 和 Playwright Chromium（复制整个目录后旧的 `.venv` 路径可能失效，脚本会自动重建）；
+- 优先复用系统中已安装且版本合格的 Node.js 22.19+ / Python 3.10+；缺失时优先使用 `offline-deps\` 中的离线文件，仍缺失才联网下载（Node.js 使用便携 ZIP，Python 使用安装程序静默安装）；
+- 优先复用已有的 `node_modules`（也可放入 `offline-deps\node_modules`）；
+- 删除并重建 `.venv`（复制整个目录后旧的 `.venv` 路径可能失效），优先安装 `offline-deps\wheels` 中的 wheel；缺失或失败再联网 `pip install`；
+- 优先解压 `offline-deps\chromium-1254.zip` 安装 Playwright Chromium；也可复用系统 Chrome / 已缓存的 Chromium，均没有时才联网下载；
 - 保留已有 `.env`；不存在时从 `config.example.env` 复制；
 - 检查运行依赖，默认启动服务并打开 `http://127.0.0.1:4173`。
+
+离线依赖放到 `offline-deps\`，完整文件名、重命名规则、下载地址见 [offline-deps/manifest.txt](offline-deps/manifest.txt)。目录内已放好的依赖会被优先使用；离线文件损坏/安装失败才会进入联网回退。
 
 可用参数：`install.bat -NoStart` 只安装不启动；`install.bat -SkipPlaywright` 跳过 Chromium 安装。如果旧项目仍占用 4173 端口，请先关闭旧项目，或修改新目录 `.env` 的 `PORT`；桥的账号和推送配置保存在浏览器 IndexedDB 中，按 `http://127.0.0.1:<端口>` 区分，修改端口后不会自动出现在新端口。
 

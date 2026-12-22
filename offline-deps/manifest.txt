@@ -1,0 +1,98 @@
+﻿gpt-auth-bridge 离线依赖清单
+========================================================================
+
+用法：
+1. 把本文件所在目录（offline-deps）随 gpt-auth-bridge 根目录一起复制。
+2. 按下面清单手动下载文件，放到本目录或本目录的 wheels 子目录中。
+3. 双击项目根目录的 install.bat。
+
+安装脚本的优先级：
+- 优先使用本目录中的依赖文件；项目里已有的 node_modules 也会优先复用。
+- 本目录文件缺失、损坏或安装失败时，才联网下载并安装。
+- 已安装且版本合格的 Node.js / Python 会直接复用，不必强制使用本目录安装包。
+
+------------------------------------------------------------------------
+一、运行时安装包
+------------------------------------------------------------------------
+
+[Node.js 运行时]
+放置路径：offline-deps\node-v24.14.1-win-x64.zip
+下载地址：https://nodejs.org/dist/v24.14.1/node-v24.14.1-win-x64.zip
+说明：Node.js 24.14.1 Windows x64 便携 ZIP。需要 Node.js 22.19.0+。
+      这是 ZIP 便携包，不是 MSI；脚本会解压到 offline-deps\runtime\node。
+
+[Python 运行时]
+放置路径：offline-deps\python-3.13.1-amd64.exe
+下载地址：https://www.python.org/ftp/python/3.13.1/python-3.13.1-amd64.exe
+说明：Python 3.13.1 Windows x64 安装程序；仅在系统没有可用 Python 3.10+ 时由脚本静默安装。
+      Python 3.13.1 与下面的离线 wheel 匹配。
+
+[Playwright Chromium]
+放置路径：offline-deps\chromium-1254.zip
+下载地址：https://cdn.playwright.dev/builds/cft/158.0.8127.18/win64/chrome-win64.zip
+文件名说明：下载地址里的文件原名是 chrome-win64.zip，下载后重命名为 chromium-1254.zip。
+           压缩包内应包含 chrome-win64\chrome.exe。
+说明：对应 Playwright 1.65.0 的 Chromium 1254。只列 Bridge 需要的浏览器，
+      ffmpeg/headless-shell 等附加组件不需要。
+     如果电脑已安装 Google Chrome，本项可以省略。
+
+------------------------------------------------------------------------
+二、Python 依赖（wheels）
+------------------------------------------------------------------------
+放到：offline-deps\wheels\  （也可以直接放在 offline-deps 根目录）
+
+以下文件名必须保持原样，通常无需重命名：
+- certifi-2026.10.23-py3-none-any.whl
+  https://files.pythonhosted.org/packages/32/d1/a3652fe2c19134d0d15922177821d863cbd7e842d53a21bbe7e8e3a1b5ac/certifi-2026.10.23-py3-none-any.whl
+- cffi-2.1.1-cp313-cp313-win_amd64.whl
+  https://files.pythonhosted.org/packages/60/a6/8b149b2c3f2e11aaa1618ef64500b45f50f22c57a977a4dff1aff1f91042/cffi-2.1.1-cp313-cp313-win_amd64.whl
+- curl_cffi-0.17.0-cp310-abi3-win_amd64.whl
+  https://files.pythonhosted.org/packages/a1/9f/e860ed1a3fc55c06ea2a148613d07342dc6c6ec2844a2f0ee864eb1b19ce/curl_cffi-0.17.0-cp310-abi3-win_amd64.whl
+- greenlet-3.5.6-cp313-cp313-win_amd64.whl
+  https://files.pythonhosted.org/packages/86/da/b7669b09586365654083a62bd0724cf06cb74bd5085a15cdd161271f992f/greenlet-3.5.6-cp313-cp313-win_amd64.whl
+- playwright-1.65.0-py3-none-win_amd64.whl
+  https://files.pythonhosted.org/packages/8c/0d/32e96514b48fabd16ece31bae11afba5e18cf425123fb7c36c6b8bd8db8f/playwright-1.65.0-py3-none-win_amd64.whl
+- pycparser-3.12-py3-none-any.whl
+  https://files.pythonhosted.org/packages/b6/ae/315bbeee126a769cbde43cf4908acb4b40408d8bf8bbf334dd7368d8dadf/pycparser-3.12-py3-none-any.whl
+- typing_extensions-4.16.0-py3-none-any.whl
+  https://files.pythonhosted.org/packages/49/d3/b8441a820a491ddfc024b0b0cf0393375b75ea13866d9c66727e54c2fc80/typing_extensions-4.16.0-py3-none-any.whl
+
+说明：以上是 Python 3.13 / Windows x64 对应 wheel。如果系统 Python 不是 3.13，
+      离线 wheel 安装可能失败，脚本会自动回退到联网 pip 安装；
+      若需完全离线，请安装上面的 Python 3.13.1，或自行补充对应 Python 版本的 wheel。
+
+------------------------------------------------------------------------
+三、Node 依赖（node_modules）
+------------------------------------------------------------------------
+本项目 Node 依赖内容和完整版本都在 package-lock.json 中（Express、fetch-cookie、
+markdown-it、proxy-chain、tough-cookie、undici 及其传递依赖）。
+
+最简单的离线方式：
+- 直接复制一个已经可运行的 gpt-auth-bridge 项目中的整个 node_modules 文件夹到
+  offline-deps\node_modules\
+- 或者整个项目目录一起复制（项目根目录里的 node_modules 会被脚本优先复用）。
+
+如果没有 node_modules：
+- 脚本会先尝试 offline-deps\node_modules；
+- 再尝试 offline-deps\npm-cache（可选高级方式，需自行准备 npm 缓存）；
+- 都不可用时才联网执行 npm ci。
+
+------------------------------------------------------------------------
+四、可选：npm 缓存（高级）
+------------------------------------------------------------------------
+放置路径：offline-deps\npm-cache\
+准备方式（在可联网且已安装依赖的机器上）：
+  npm ci --cache offline-deps\npm-cache
+然后在离线机器上脚本会尝试：
+  npm ci --offline --cache offline-deps\npm-cache
+
+通常不需要此步：随项目复制 node_modules 或 offline-deps\node_modules 更简单。
+
+------------------------------------------------------------------------
+五、脚本下载行为
+------------------------------------------------------------------------
+- offline-deps 中缺少 Node ZIP / Python 安装程序 / Chromium ZIP 时，脚本会下载到
+  offline-deps 对应路径，下载成功后后续运行可复用。
+- 依赖安装失败时：Node ZIP / Python 安装程序 / Chromium ZIP 会尝试删除后重新下载
+  再安装；Python pip 会回退联网安装；Node 依赖会回退 npm ci。
+- 已存在且版本合格的系统 Node.js / Python、系统 Chrome、项目 node_modules 都会优先使用。

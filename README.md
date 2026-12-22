@@ -18,6 +18,17 @@ npm start
 
 打开 **http://127.0.0.1:4173**。Windows 安装上述依赖后，可双击 `start.bat` 在后台启动，服务就绪后自动打开浏览器；双击 `stop.bat` 关闭当前项目的服务及其 Python/Chromium 子进程。
 
+### 一键安装（Windows）
+
+已安装 Node.js 22.19.0+ 与 Python 3.10+（本机验证 3.13）后，在项目根目录双击 `install.bat`。脚本会：
+
+- 执行 `npm ci` 安装 Node 依赖；
+- 重建 `.venv` 并安装 `requirements.txt` 和 Playwright Chromium（复制整个目录后旧的 `.venv` 路径可能失效，脚本会自动重建）；
+- 保留已有 `.env`；不存在时从 `config.example.env` 复制；
+- 检查运行依赖，默认启动服务并打开 `http://127.0.0.1:4173`。
+
+可用参数：`install.bat -NoStart` 只安装不启动；`install.bat -SkipPlaywright` 跳过 Chromium 安装。如果旧项目仍占用 4173 端口，请先关闭旧项目，或修改新目录 `.env` 的 `PORT`；桥的账号和推送配置保存在浏览器 IndexedDB 中，按 `http://127.0.0.1:<端口>` 区分，修改端口后不会自动出现在新端口。
+
 启动地址沿用 `.env` 和环境变量中的 `HOST`、`PORT`，重复启动会复用已有服务。端口冲突或启动失败时显示提示；启动失败会清理本次进程。启动记录和日志位于被忽略的 `runtime/` 目录（`local-server.json`、`local-server.log`、`local-server.error.log`）。命令行可用 `start.bat -NoBrowser -NoPause` 跳过自动打开页面及出错暂停，`stop.bat -NoPause` 可用于自动化关闭。
 
 - `HOST` 默认 `127.0.0.1`，`PORT` 默认 `4173`。
